@@ -82,9 +82,17 @@ export async function renderPdf({ html, options = {}, watermark = false }) {
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
     page.on('request', async (req) => {
-      const url = req.url();
-      if (url.startsWith('data:') || url === 'about:blank') return req.continue();
-      (await isSafeUrl(url)) ? req.continue() : req.abort('blockedbyclient');
+      try {
+        if (req.isInterceptResolutionHandled()) return;
+        const url = req.url();
+        const allowed = url.startsWith('data:') || url === 'about:blank' || (await isSafeUrl(url));
+        // The page may have closed or the request been cancelled while we were checking it.
+        if (req.isInterceptResolutionHandled()) return;
+        if (allowed) await req.continue();
+        else await req.abort('blockedbyclient');
+      } catch {
+        // Request already handled or page closed: nothing left to do, and it must not crash the process.
+      }
     });
 
     await page.setContent(source, { waitUntil: 'networkidle0', timeout: 15000 });
