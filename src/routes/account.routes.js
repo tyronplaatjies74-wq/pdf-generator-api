@@ -2,9 +2,8 @@ import { Router } from 'express';
 import express from 'express';
 import { auth } from '../middleware/auth.middleware.js';
 import { perIpLimit } from '../middleware/rateLimit.middleware.js';
-import { validate, signupSchema, checkoutSchema, verifySchema } from '../middleware/validate.middleware.js';
-import { findByEmail, createPendingVerification, verifyTokenAndCreateKey } from '../services/keys.service.js';
-import { sendVerificationEmail } from '../services/email.service.js';
+import { validate, signupSchema, checkoutSchema } from '../middleware/validate.middleware.js';
+import { createKey, findByEmail } from '../services/keys.service.js';
 import { createCheckoutSession, constructEvent, handleEvent } from '../services/billing.service.js';
 import { stripeEnabled } from '../config/env.js';
 import { HttpError } from '../utils/httpError.js';
@@ -17,34 +16,12 @@ export const accountRouter = Router();
 accountRouter.get('/plans', (_req, res) =>
   res.json({ plans: Object.entries(TIERS).map(([id, t]) => ({ id, ...t })) }));
 
-// Step 1: Request email verification link instead of immediately minting a key
-accountRouter.post('/signup', perIpLimit(5), validate(signupSchema), async (req, res, next) => {
+// TODO before launch: verify email ownership (magic link) so keys can't be claimed for other people's addresses.
+accountRouter.post('/signup', perIpLimit(5), validate(signupSchema), (req, res, next) => {
   try {
-    if (findByEmail(req.body.email)) {
-      throw new HttpError(409, 'email_exists', 'An account already exists for this email');
-    }
-    const token = createPendingVerification(req.body.email);
-    await sendVerificationEmail(req.body.email, token);
-
-    res.status(200).json({ 
-      message: 'Verification email sent. Please check your inbox to activate your API key.' 
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// Step 2: the verify page calls this when the person clicks "Reveal my API key".
-// It is a POST (not a GET link) so email scanners that pre-open links cannot use up the token.
-accountRouter.post('/verify', perIpLimit(10), validate(verifySchema), (req, res, next) => {
-  try {
-    const { key, tier } = verifyTokenAndCreateKey(req.body.token);
-    res.set('Cache-Control', 'no-store');
-    res.status(200).json({ 
-      apiKey: key, 
-      tier, 
-      note: 'Store this key now; it cannot be shown again.' 
-    });
+    if (findByEmail(req.body.email)) throw new HttpError(409, 'email_exists', 'An account already exists for this email');
+    const { key, tier } = createKey({ email: req.body.email });
+    res.status(201).json({ apiKey: key, tier, note: 'Store this key now; it cannot be shown again.' });
   } catch (err) {
     next(err);
   }
@@ -60,7 +37,7 @@ accountRouter.post('/billing/checkout', auth, validate(checkoutSchema), async (r
 
 // Mounted in app.js BEFORE express.json(): Stripe needs the raw body to verify signatures.
 export const webhookRouter = Router();
-webhookRouter.post('/stripe', express.raw({ type: 'application/json' }), (req, res) => {
+webhookRouter.post('/stripe', express.raw({ type: 'application/json' }), async (req, res) => {
   if (!stripeEnabled()) return res.status(501).end();
   let event;
   try {
@@ -70,7 +47,7 @@ webhookRouter.post('/stripe', express.raw({ type: 'application/json' }), (req, r
     return res.status(400).send('Invalid signature');
   }
   try {
-    handleEvent(event);
+    await handleEvent(event);
     res.json({ received: true });
   } catch (err) {
     logger.error({ err }, 'stripe handler failed');
