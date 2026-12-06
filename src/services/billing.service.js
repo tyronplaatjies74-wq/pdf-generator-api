@@ -31,24 +31,35 @@ export function constructEvent(rawBody, signature) {
   return stripe().webhooks.constructEvent(rawBody, signature, env.STRIPE_WEBHOOK_SECRET);
 }
 
-export function handleEvent(event) {
+// Sets the tier from a Stripe subscription object. keyId is optional: when we know which
+// API key the checkout belonged to we use it, otherwise we match on the Stripe customer id.
+function applySubscription(sub, keyId) {
+  const priceId = sub.items?.data?.[0]?.price?.id;
+  const tier = priceToTier()[priceId];
+  const active = ['active', 'trialing'].includes(sub.status);
+  const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
+  if (tier && active) setTier({ keyId, customerId, tier, subscriptionId: sub.id });
+  else if (!active && sub.status !== 'incomplete') setTier({ keyId, customerId, tier: 'free', subscriptionId: null });
+}
+
+export async function handleEvent(event) {
   const obj = event.data.object;
   switch (event.type) {
     case 'checkout.session.completed': {
       if (obj.mode !== 'subscription' || !obj.client_reference_id) break;
       setStripeCustomer(obj.client_reference_id, obj.customer);
-      // Tier is set by the subscription events below; subscription.created fires alongside this.
+      // Stripe does not guarantee event order. Fetch the subscription and apply the tier here,
+      // so the upgrade works even if subscription.created arrived before this event.
+      if (obj.subscription) {
+        const sub = await stripe().subscriptions.retrieve(obj.subscription);
+        applySubscription(sub, obj.client_reference_id);
+      }
       break;
     }
     case 'customer.subscription.created':
-    case 'customer.subscription.updated': {
-      const priceId = obj.items?.data?.[0]?.price?.id;
-      const tier = priceToTier()[priceId];
-      const active = ['active', 'trialing'].includes(obj.status);
-      if (tier && active) setTier({ customerId: obj.customer, tier, subscriptionId: obj.id });
-      else if (!active && obj.status !== 'incomplete') setTier({ customerId: obj.customer, tier: 'free', subscriptionId: null });
+    case 'customer.subscription.updated':
+      applySubscription(obj);
       break;
-    }
     case 'customer.subscription.deleted':
       setTier({ customerId: obj.customer, tier: 'free', subscriptionId: null });
       break;
