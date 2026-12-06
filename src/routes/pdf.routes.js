@@ -1,58 +1,44 @@
 import { Router } from 'express';
-import { validate } from '../middleware/validate.middleware.js';
-import { quota } from '../middleware/quota.middleware.js';
-import { withPage } from '../services/browserPool.service.js';
-import { refund } from '../services/usage.service.js';
-import { assertPublicUrl } from '../services/urlGuard.service.js';
-import { generateRequestSchema } from '../services/templateData.service.js';
-import { renderTemplate } from '../services/templateRender.service.js';
+import { auth } from '../middleware/auth.middleware.js';
+import { perKeyLimit } from '../middleware/rateLimit.middleware.js';
+import { validate, generateSchema } from '../middleware/validate.middleware.js';
 import { TIERS } from '../config/tiers.js';
+import { TEMPLATE_NAMES, render } from '../services/template.service.js';
+import { renderPdf } from '../services/pdf.service.js';
+import { getUsage, increment } from '../services/usage.service.js';
+import { HttpError } from '../utils/httpError.js';
 
 const router = Router();
+router.use(auth, perKeyLimit);
 
-// Free-tier footer for raw html/url renders. It uses Chromium's footer template, which sits
-// outside the page, so customer HTML/CSS can't hide or restyle it. The bottom margin leaves room for it.
-const FREE_TIER_PDF_OPTIONS = {
-  displayHeaderFooter: true,
-  headerTemplate: '<span></span>',
-  footerTemplate:
-    '<div style="width:100%;font-size:9px;font-family:sans-serif;color:#777;text-align:center;">Made with PDF API · Free plan</div>',
-  margin: { bottom: '18mm' },
-};
+router.get('/templates', (_req, res) => res.json({ templates: TEMPLATE_NAMES }));
 
-// Body: exactly one of { html }, { url }, or { template, data } - see generateRequestSchema.
-router.post('/generate', validate(generateRequestSchema), quota, async (req, res, next) => {
-  const tier = TIERS[req.client.tier] ?? TIERS.free;
+router.get('/usage', (req, res) => {
+  const tier = TIERS[req.client.tier];
+  const used = getUsage(req.client.id);
+  res.json({ tier: req.client.tier, used, limit: tier.monthlyQuota, remaining: Math.max(0, tier.monthlyQuota - used) });
+});
+
+router.post('/generate', validate(generateSchema), async (req, res, next) => {
   try {
-    const { html, url, template, context, options = {} } = req.body;
-    if (url) await assertPublicUrl(url); // 400 for private/internal/non-http URLs, before any rendering
+    const tier = TIERS[req.client.tier];
+    const used = getUsage(req.client.id);
+    if (used >= tier.monthlyQuota) {
+      throw new HttpError(402, 'quota_exceeded', `Monthly quota of ${tier.monthlyQuota} PDFs reached. Upgrade your plan.`);
+    }
 
-    const pdf = await withPage(async (page) => {
-      if (template) {
-        // Built-in templates: our own HTML, so no network is needed. The page size and margins come from the template.
-        await page.setContent(renderTemplate(template, context, { watermark: tier.watermark }), { waitUntil: 'load', timeout: 30000 });
-        return page.pdf({ printBackground: true, preferCSSPageSize: true });
-      }
-      if (html) {
-        await page.setContent(html, { waitUntil: 'networkidle0', timeout: 30000 });
-      } else {
-        await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 });
-      }
-      return page.pdf({
-        format: options.format || 'A4',
-        landscape: options.landscape || false,
-        printBackground: true,
-        ...(tier.watermark ? FREE_TIER_PDF_OPTIONS : {}),
-      });
-    });
+    const { template, data, html, options } = req.body;
+    const source = template ? render(template, data) : html;
+    const pdf = await renderPdf({ html: source, options, watermark: tier.watermark });
 
+    increment(req.client.id); // only successful renders are billed
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="${template || 'document'}.pdf"`,
+      'Content-Disposition': 'inline; filename="document.pdf"',
+      'X-Usage-Remaining': String(Math.max(0, tier.monthlyQuota - used - 1)),
     });
-    res.send(Buffer.from(pdf));
+    res.send(pdf);
   } catch (err) {
-    refund(req.client.id, req.quotaPeriod); // failed renders don't cost the customer quota
     next(err);
   }
 });
