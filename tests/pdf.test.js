@@ -90,6 +90,7 @@ test('blocks requests to private addresses (SSRF)', async () => {
 test('reports usage', async () => {
   const res = await fetch(`${base}/v1/pdf/usage`, { headers: { 'x-api-key': apiKey } });
   const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
   assert.equal(body.tier, 'free');
   assert.ok(body.used >= 1);
 });
