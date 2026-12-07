@@ -45,9 +45,10 @@ function say(sel, text, isError) {
 }
 
 const ERRORS = {
-  email_exists: 'An account already exists for this email.',
   rate_limited: 'Too many attempts. Please wait a minute and try again.',
   invalid_request: 'Please enter a valid email address.',
+  email_unavailable: 'Sign-up is temporarily unavailable. Please try again later.',
+  email_failed: 'We could not send the email. Please try again.',
 };
 
 $('#signup-form').addEventListener('submit', async (e) => {
@@ -63,9 +64,7 @@ $('#signup-form').addEventListener('submit', async (e) => {
     });
     const body = await res.json();
     if (!res.ok) return say('#signup-msg', ERRORS[body.error] || 'Something went wrong. Please try again.', true);
-    // The key is no longer returned here: it is shown after the person clicks the emailed link.
-    say('#signup-msg', 'Check your email for a verification link (valid for 15 minutes). Your API key appears after you click it.');
-    e.target.reset();
+    say('#signup-msg', 'Check your inbox for the sign-in link. It expires in 15 minutes.');
   } catch {
     say('#signup-msg', 'Network error. Please try again.', true);
   } finally {
@@ -78,7 +77,7 @@ function openUpgrade(plan) {
   chosenTier = plan.id;
   $('#upgrade-tier').textContent = plan.label;
   $('#upgrade').hidden = false;
-  say('#upgrade-msg', 'Paste the API key from your verification page. No key yet? Create a free one above first.');
+  say('#upgrade-msg', 'Paste your API key to continue. Need one? Get a free key above first.');
   $('#upgrade').scrollIntoView({ behavior: 'smooth' });
 }
 
