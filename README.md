@@ -18,11 +18,18 @@ Docker: `docker build -t pdf-api . && docker run -p 3000:3000 -v pdfdata:/data p
 
 All `/v1/pdf/*` endpoints need `X-API-Key: <key>` (or `Authorization: Bearer <key>`).
 
-### `POST /v1/signup`
+### Getting an API key
+Keys are issued by email link, so only the owner of an address can get one.
+
 ```bash
 curl -X POST localhost:3000/v1/signup -H 'content-type: application/json' -d '{"email":"you@example.com"}'
-# → { "apiKey": "pk_live_...", "tier": "free" }
+# → 202 { "message": "If that address can receive email, a sign-in link is on its way..." }
 ```
+
+The link opens `/verify.html`. Clicking the button there shows your key once (`POST /v1/verify`).
+Signing in again with the same email replaces the key, and the old one stops working.
+Links work once and expire after 15 minutes. Each address can request 3 links per hour.
+In development with no email configured, the link is printed in the server log.
 
 ### `POST /v1/pdf/generate`
 Provide **either** `template` + `data`, **or** raw `html`.
@@ -71,11 +78,17 @@ JSON `{ "error": "<code>", "message": "..." }`. Notable: `401` bad key, `402 quo
 Free tier is watermarked and quota-capped; paid tiers are hard-capped at their monthly quota (add Stripe metered overage later).
 
 ## Security notes
-- Rendering runs with JavaScript **disabled**, and every network request is checked: only public http(s) hosts and `data:` URIs load (blocks localhost, private/link-local ranges, `file://`).
+- Rendering runs with JavaScript **disabled**, and every network request is checked: only public http(s) hosts and `data:` URIs load (blocks localhost, private/link-local ranges, IPv4-mapped IPv6 addresses, `file://`).
 - Template data is HTML-escaped by Handlebars.
 - API keys are stored as SHA-256 hashes and shown once.
+- Sign-in links are single-use, expire after 15 minutes, and only their hashes are stored.
+- Signup gives the same answer for new and existing emails, so it cannot be used to find out who has an account.
 
 ## Before going live
-- Verify email ownership at signup (see TODO in `account.routes.js`).
+- Register a domain, verify it in Resend, then set `APP_URL`, `RESEND_API_KEY` and `EMAIL_FROM`. Until then signup returns 503 in production.
 - Swap in-memory rate limiting for Redis and SQLite for Postgres if you run more than one instance.
-- Add Terms of Service and a Privacy Policy. This service stores no documents, so say so.
+- Add Terms of Service and a Privacy Policy pages at `/terms` and `/privacy` (the footer links to them). This service stores no documents, so say so.
+- Close the DNS rebinding gap in the SSRF check by pinning the resolved address for each request.
+
+## License
+Proprietary. All rights reserved. See `LICENSE`.
