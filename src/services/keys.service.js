@@ -1,16 +1,27 @@
 import crypto from 'node:crypto';
 import { db } from './db.service.js';
-import { HttpError } from '../utils/httpError.js';
 
-const hash = (key) => crypto.createHash('sha256').update(key).digest('hex');
+const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+
+const TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_LINKS_PER_EMAIL_PER_HOUR = 3;
+
+const newKey = () => 'pk_live_' + crypto.randomBytes(24).toString('base64url');
 
 export function createKey({ email, tier = 'free' }) {
-  const key = 'pk_live_' + crypto.randomBytes(24).toString('base64url');
+  const key = newKey();
   const id = crypto.randomUUID();
   db()
     .prepare('INSERT INTO api_keys (id, key_hash, key_prefix, email, tier) VALUES (?, ?, ?, ?, ?)')
     .run(id, hash(key), key.slice(0, 12), email.toLowerCase(), tier);
   return { id, key, tier };
+}
+
+// Replaces the key of an existing account. The old key stops working immediately.
+export function rotateKey(id) {
+  const key = newKey();
+  db().prepare('UPDATE api_keys SET key_hash = ?, key_prefix = ? WHERE id = ?').run(hash(key), key.slice(0, 12), id);
+  return key;
 }
 
 export function findByKey(key) {
@@ -21,38 +32,49 @@ export function findByEmail(email) {
   return db().prepare('SELECT * FROM api_keys WHERE email = ?').get(email.toLowerCase());
 }
 
-export function createPendingVerification(email) {
-  const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = Date.now() + 15 * 60 * 1000; // 15-minute expiration
+/**
+ * Creates a one-time sign-in token for an email address. Returns the raw token (only its hash is stored),
+ * or null if this address already asked for too many links in the last hour.
+ */
+export function createSignupToken(email) {
+  const addr = email.toLowerCase();
+  const now = Date.now();
+  db().prepare('DELETE FROM signup_tokens WHERE expires_at < ?').run(now - 24 * 60 * 60 * 1000);
+  const { n } = db()
+    .prepare('SELECT COUNT(*) AS n FROM signup_tokens WHERE email = ? AND created_at > ?')
+    .get(addr, now - 60 * 60 * 1000);
+  if (n >= MAX_LINKS_PER_EMAIL_PER_HOUR) return null;
 
+  const token = crypto.randomBytes(32).toString('base64url');
   db()
-    .prepare('INSERT OR REPLACE INTO pending_verifications (token, email, expires_at) VALUES (?, ?, ?)')
-    .run(token, email.toLowerCase(), expiresAt);
-
+    .prepare('INSERT INTO signup_tokens (token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .run(hash(token), addr, now + TOKEN_TTL_MS, now);
   return token;
 }
 
-export function verifyTokenAndCreateKey(token) {
-  const row = db().prepare('SELECT * FROM pending_verifications WHERE token = ?').get(token);
+/**
+ * Redeems a token once. New email -> creates a free account. Existing email -> replaces that account's key.
+ * Returns { key, tier, rotated } or null when the token is unknown, used, expired, or the account is disabled.
+ */
+export function redeemSignupToken(token) {
+  const run = db().transaction((tok) => {
+    const row = db().prepare('SELECT * FROM signup_tokens WHERE token_hash = ?').get(hash(tok));
+    if (!row || row.used_at || row.expires_at < Date.now()) return null;
 
-  if (!row) {
-    throw new HttpError(400, 'invalid_token', 'Verification link is invalid.');
-  }
+    const claimed = db()
+      .prepare('UPDATE signup_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL')
+      .run(Date.now(), row.token_hash);
+    if (claimed.changes !== 1) return null;
 
-  if (Date.now() > row.expires_at) {
-    db().prepare('DELETE FROM pending_verifications WHERE token = ?').run(token);
-    throw new HttpError(400, 'token_expired', 'Verification link has expired. Please sign up again.');
-  }
-
-  if (findByEmail(row.email)) {
-    db().prepare('DELETE FROM pending_verifications WHERE token = ?').run(token);
-    throw new HttpError(409, 'email_exists', 'An account already exists for this email');
-  }
-
-  const result = createKey({ email: row.email });
-  db().prepare('DELETE FROM pending_verifications WHERE token = ?').run(token);
-
-  return result;
+    const existing = findByEmail(row.email);
+    if (!existing) {
+      const { key, tier } = createKey({ email: row.email });
+      return { key, tier, rotated: false };
+    }
+    if (!existing.active) return null;
+    return { key: rotateKey(existing.id), tier: existing.tier, rotated: true };
+  });
+  return run(token);
 }
 
 export function setStripeCustomer(id, customerId) {
