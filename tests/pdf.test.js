@@ -1,3 +1,4 @@
+
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,6 +11,7 @@ const { createApp } = await import('../src/app.js');
 const pool = await import('../src/services/browserPool.service.js');
 const { db, closeDb } = await import('../src/services/db.service.js');
 const { render } = await import('../src/services/template.service.js');
+const { outbox } = await import('../src/services/email.service.js');
 
 let server, base, apiKey;
 
@@ -18,10 +20,16 @@ before(async () => {
   await pool.init();
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
-  const res = await fetch(`${base}/v1/signup`, {
+  await fetch(`${base}/v1/signup`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email: 'test@example.com' }),
+  });
+  const token = outbox.at(-1).link.split('#token=')[1];
+  const res = await fetch(`${base}/v1/verify`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
   });
   apiKey = (await res.json()).apiKey;
 });
