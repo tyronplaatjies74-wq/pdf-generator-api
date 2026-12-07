@@ -22,6 +22,7 @@ export const generateSchema = z
   .refine((b) => Boolean(b.template) !== Boolean(b.html), { message: 'Provide exactly one of "template" or "html"' });
 
 export const signupSchema = z.object({ email: z.string().email().max(254) }).strict();
+export const verifySchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 export const checkoutSchema = z.object({ tier: z.enum(['starter', 'pro', 'business']) }).strict();
 
 export const validate = (schema) => (req, _res, next) => {
