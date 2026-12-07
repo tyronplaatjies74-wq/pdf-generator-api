@@ -31,6 +31,14 @@ export function db() {
       count INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (key_id, period)
     );
+    CREATE TABLE IF NOT EXISTS signup_tokens (
+      token_hash TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_tokens_email ON signup_tokens(email, created_at);
   `);
   return _db;
 }
