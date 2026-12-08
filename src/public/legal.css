@@ -1,0 +1,5 @@
+.legal { max-width: 720px; }
+.legal h1 { font-size: 2rem; margin-bottom: 4px; }
+.legal h2 { font-size: 1.15rem; margin: 28px 0 6px; }
+.legal p, .legal li { margin: 0 0 10px; }
+.legal ul { padding-left: 22px; margin: 0 0 10px; }
