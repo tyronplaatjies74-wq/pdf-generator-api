@@ -1,7 +1,7 @@
 # PDF Generator API
 
 Generate PDFs from HTML or ready-made templates (invoice, receipt, certificate) via a simple JSON API.
-Built on Express + Puppeteer with a warm browser pool, SSRF protection, API keys, tiered quotas and Stripe billing.
+Built on Express + Puppeteer with a warm browser pool, SSRF protection, API keys, tiered quotas and Paystack billing.
 
 ## Quick start
 
@@ -61,34 +61,38 @@ Template data fields:
 
 ### Other endpoints
 - `GET /v1/pdf/templates` – list templates
-- `GET /v1/pdf/usage` – current month usage
-- `POST /v1/billing/checkout` `{ "tier": "pro" }` – returns a Stripe Checkout URL
+- `GET /v1/pdf/usage` – current plan and month usage
+- `POST /v1/billing/checkout` `{ "tier": "pro" }` – returns a Paystack checkout URL
+- `POST /v1/billing/portal` – returns a link to update the card or cancel the subscription
 - `GET /v1/plans` – public plan list (used by the landing page at `/`)
 - `GET /health`, `GET /ready` – liveness / readiness
 
 ### Errors
-JSON `{ "error": "<code>", "message": "..." }`. Notable: `401` bad key, `402 quota_exceeded`, `429 rate_limited` (see `Retry-After`), `503 server_busy`, `504 render_timeout`.
+JSON `{ "error": "<code>", "message": "..." }`. Notable: `401` bad key, `402 quota_exceeded`, `409 already_subscribed`, `429 rate_limited` (see `Retry-After`), `503 server_busy`, `504 render_timeout`.
 
-## Monetization setup
+## Monetization setup (Paystack)
 
-1. Create three recurring Prices in Stripe (Starter / Pro / Business) and put their IDs in `.env`.
-2. Point a Stripe webhook at `POST /webhooks/stripe` for `checkout.session.completed` and `customer.subscription.created|updated|deleted`.
-3. Edit limits and prices in `src/config/tiers.js`.
+1. In Paystack, create three monthly plans in ZAR (Starter / Pro / Business) with the same amounts as `priceZar` in `src/config/tiers.js`.
+2. Set `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_STARTER`, `PAYSTACK_PLAN_PRO`, `PAYSTACK_PLAN_BUSINESS` and `APP_URL` (use test keys and test-mode plan codes first).
+3. Point the Paystack webhook at `POST /webhooks/paystack`. The signature header is verified before any event is used. Handled events: `charge.success`, `subscription.create`, `subscription.disable`.
+4. Edit limits and prices in `src/config/tiers.js`.
 
-Free tier is watermarked and quota-capped; paid tiers are hard-capped at their monthly quota (add Stripe metered overage later).
+A subscription upgrades the account when `subscription.create` arrives, and cancelling it returns the account to Free. An account with a paid plan must cancel it (via `/v1/billing/portal`) before choosing another.
+Free tier is watermarked and quota-capped; paid tiers are hard-capped at their monthly quota.
 
 ## Security notes
-- Rendering runs with JavaScript **disabled**, and every network request is checked: only public http(s) hosts and `data:` URIs load (blocks localhost, private/link-local ranges, IPv4-mapped IPv6 addresses, `file://`).
+- Rendering runs with JavaScript **disabled**. Chrome never connects to the network itself: every resource is fetched by the server, only from public http(s) addresses, over a connection pinned to the address that was checked (this blocks DNS rebinding, localhost, private/link-local ranges and IPv4-mapped IPv6 addresses), and `data:` URIs are the only thing loaded directly.
 - Template data is HTML-escaped by Handlebars.
 - API keys are stored as SHA-256 hashes and shown once.
 - Sign-in links are single-use, expire after 15 minutes, and only their hashes are stored.
 - Signup gives the same answer for new and existing emails, so it cannot be used to find out who has an account.
 
 ## Before going live
+- The database is SQLite in `/data`. On Render, attach a persistent disk mounted at `/data` (paid instances only), or all accounts are lost on restart.
 - Register a domain, verify it in Resend, then set `APP_URL`, `RESEND_API_KEY` and `EMAIL_FROM`. Until then signup returns 503 in production.
+- Replace `[support email]` in `src/public/terms/index.html` and `src/public/privacy/index.html`.
+- Switch Paystack from test to live keys and plan codes once your account is verified.
 - Swap in-memory rate limiting for Redis and SQLite for Postgres if you run more than one instance.
-- Add Terms of Service and a Privacy Policy pages at `/terms` and `/privacy` (the footer links to them). This service stores no documents, so say so.
-- Close the DNS rebinding gap in the SSRF check by pinning the resolved address for each request.
 
 ## License
 Proprietary. All rights reserved. See `LICENSE`.
