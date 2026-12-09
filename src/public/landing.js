@@ -22,7 +22,7 @@ async function loadPlans() {
         if (p.id !== 'free') cta.addEventListener('click', () => openUpgrade(p));
         card.append(
           el('h3', { textContent: p.label }),
-          el('div', { className: 'price' }, '$' + p.priceUsd, el('small', { textContent: ' /month' })),
+          el('div', { className: 'price' }, 'R' + fmt(p.priceZar), el('small', { textContent: ' /month' })),
           el('ul', {}, 
             el('li', { textContent: fmt(p.monthlyQuota) + ' PDFs / month' }),
             el('li', { textContent: fmt(p.requestsPerMinute) + ' requests / minute' }),
