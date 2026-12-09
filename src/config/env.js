@@ -17,15 +17,13 @@ export const env = {
   RENDER_TIMEOUT_MS: int(e.RENDER_TIMEOUT_MS, 20000),
   QUEUE_TIMEOUT_MS: int(e.QUEUE_TIMEOUT_MS, 10000),
 
-  STRIPE_SECRET_KEY: e.STRIPE_SECRET_KEY || '',
-  STRIPE_WEBHOOK_SECRET: e.STRIPE_WEBHOOK_SECRET || '',
-  STRIPE_PRICES: {
-    starter: e.STRIPE_PRICE_STARTER || '',
-    pro: e.STRIPE_PRICE_PRO || '',
-    business: e.STRIPE_PRICE_BUSINESS || '',
+  // Paystack (card payments in rand). Billing routes return 501 until the key and plan codes are set.
+  PAYSTACK_SECRET_KEY: e.PAYSTACK_SECRET_KEY || '',
+  PAYSTACK_PLANS: {
+    starter: e.PAYSTACK_PLAN_STARTER || '',
+    pro: e.PAYSTACK_PLAN_PRO || '',
+    business: e.PAYSTACK_PLAN_BUSINESS || '',
   },
-  CHECKOUT_SUCCESS_URL: e.CHECKOUT_SUCCESS_URL || '',
-  CHECKOUT_CANCEL_URL: e.CHECKOUT_CANCEL_URL || '',
 
   // Public base URL used in sign-in emails. Never taken from request headers.
   APP_URL: (e.APP_URL || `http://localhost:${int(e.PORT, 3000)}`).replace(/\/+$/, ''),
@@ -38,12 +36,11 @@ export function validateEnv() {
   for (const k of ['PORT', 'BROWSER_POOL_SIZE', 'BROWSER_RECYCLE_AFTER', 'MAX_CONCURRENT_RENDERS', 'RENDER_TIMEOUT_MS', 'QUEUE_TIMEOUT_MS']) {
     if (!Number.isInteger(env[k]) || env[k] <= 0) errors.push(`${k} must be a positive integer`);
   }
-  if (env.STRIPE_SECRET_KEY) {
-    if (!env.STRIPE_WEBHOOK_SECRET) errors.push('STRIPE_WEBHOOK_SECRET is required when STRIPE_SECRET_KEY is set');
-    for (const [tier, id] of Object.entries(env.STRIPE_PRICES)) {
-      if (!id) errors.push(`STRIPE_PRICE_${tier.toUpperCase()} is required when STRIPE_SECRET_KEY is set`);
+  if (env.PAYSTACK_SECRET_KEY) {
+    for (const [tier, code] of Object.entries(env.PAYSTACK_PLANS)) {
+      if (!code) errors.push(`PAYSTACK_PLAN_${tier.toUpperCase()} is required when PAYSTACK_SECRET_KEY is set`);
     }
-    if (!env.CHECKOUT_SUCCESS_URL || !env.CHECKOUT_CANCEL_URL) errors.push('CHECKOUT_SUCCESS_URL and CHECKOUT_CANCEL_URL are required for billing');
+    if (!e.APP_URL) errors.push('APP_URL is required when PAYSTACK_SECRET_KEY is set (customers return to it after paying)');
   }
   if (env.RESEND_API_KEY) {
     if (!env.EMAIL_FROM) errors.push('EMAIL_FROM is required when RESEND_API_KEY is set');
@@ -54,5 +51,5 @@ export function validateEnv() {
   }
 }
 
-export const stripeEnabled = () => Boolean(env.STRIPE_SECRET_KEY);
+export const paystackEnabled = () => Boolean(env.PAYSTACK_SECRET_KEY);
 export const emailEnabled = () => Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
