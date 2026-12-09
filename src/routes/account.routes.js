@@ -5,8 +5,8 @@ import { perIpLimit } from '../middleware/rateLimit.middleware.js';
 import { validate, signupSchema, verifySchema, checkoutSchema } from '../middleware/validate.middleware.js';
 import { createSignupToken, redeemSignupToken } from '../services/keys.service.js';
 import { sendSignInEmail } from '../services/email.service.js';
-import { createCheckoutSession, constructEvent, handleEvent } from '../services/billing.service.js';
-import { env, stripeEnabled } from '../config/env.js';
+import { createCheckoutSession, createPortalLink, verifySignature, handleEvent } from '../services/billing.service.js';
+import { env, paystackEnabled } from '../config/env.js';
 import { HttpError } from '../utils/httpError.js';
 import { TIERS } from '../config/tiers.js';
 import { logger } from '../utils/logger.js';
@@ -57,22 +57,28 @@ accountRouter.post('/billing/checkout', auth, validate(checkoutSchema), async (r
   }
 });
 
-// Mounted in app.js BEFORE express.json(): Stripe needs the raw body to verify signatures.
-export const webhookRouter = Router();
-webhookRouter.post('/stripe', express.raw({ type: 'application/json' }), async (req, res) => {
-  if (!stripeEnabled()) return res.status(501).end();
-  let event;
+// Update card details or cancel the subscription.
+accountRouter.post('/billing/portal', auth, async (req, res, next) => {
   try {
-    event = constructEvent(req.body, req.get('stripe-signature'));
+    res.json({ url: await createPortalLink(req.client) });
   } catch (err) {
-    logger.warn({ err: err.message }, 'bad stripe signature');
+    next(err);
+  }
+});
+
+// Mounted in app.js BEFORE express.json(): the signature is checked against the raw body.
+export const webhookRouter = Router();
+webhookRouter.post('/paystack', express.raw({ type: 'application/json' }), async (req, res) => {
+  if (!paystackEnabled()) return res.status(501).end();
+  if (!verifySignature(req.body, req.get('x-paystack-signature'))) {
+    logger.warn('bad paystack signature');
     return res.status(400).send('Invalid signature');
   }
   try {
-    await handleEvent(event);
-    res.json({ received: true });
+    await handleEvent(JSON.parse(req.body.toString('utf8')));
+    res.sendStatus(200);
   } catch (err) {
-    logger.error({ err }, 'stripe handler failed');
-    res.status(500).end(); // Stripe will retry
+    logger.error({ err }, 'paystack handler failed');
+    res.status(500).end(); // Paystack will retry
   }
 });
