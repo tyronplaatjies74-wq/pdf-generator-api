@@ -12,6 +12,7 @@ process.env.APP_URL = 'https://api.example.com';
 
 const { createApp } = await import('../src/app.js');
 const { env } = await import('../src/config/env.js');
+const { TIERS } = await import('../src/config/tiers.js');
 const { db, closeDb } = await import('../src/services/db.service.js');
 const { outbox } = await import('../src/services/email.service.js');
 
@@ -75,7 +76,7 @@ test('checkout starts a Paystack transaction with the plan, rand amount and our 
   assert.equal(call.url, 'https://api.paystack.co/transaction/initialize');
   assert.equal(call.headers.Authorization, 'Bearer sk_test_secret');
   assert.deepEqual(call.body, {
-    email: 'ana@example.com', amount: 5000, currency: 'ZAR', plan: 'PLN_starter',
+    email: 'ana@example.com', amount: TIERS.starter.priceZar * 100, currency: 'ZAR', plan: 'PLN_starter',
     callback_url: 'https://api.example.com/billing/success/', metadata: { key_id: keyId, tier: 'starter' },
   });
 });
